@@ -8,6 +8,8 @@
 //    sign-in to ONE deployment of the avatar. The code itself never goes to Matrix.
 //  • Service key — the avatar's server calls /api/service/* with a shared secret to understand a message, file drafts and read the briefing.
 //    The person's name rides in the body; the key proves the call comes from the avatar's server and not from a browser.
+//    Since the avatar understands with its own model, the calls it uses are context / read / check / drafts / people (avatar-insights.js: what this
+//    service knows and notices, computed with no model); converse and brief stay for the classic page and an older avatar.
 //
 //   FIELD_MATRIX_URL     https://your-matrix.onrender.com   where the avatar app lives
 //   FIELD_MATRIX_PK      pk_…                               the deployment's public key

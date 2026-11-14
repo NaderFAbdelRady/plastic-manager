@@ -79,7 +79,7 @@ function tableFor(res, id = 't', label = '') {
   }
   if (res.rows && res.rows.length > 1) {
     return tbl('t', 'الحركات', ['اليوم', 'النوع', 'الطرف', 'التفاصيل', 'المبلغ'], res.rows.map(x => [text(dayLabel(x.date)), text(x.kindAr || x.kind), text(x.party),
-      text(x.material ? `${x.material}${x.qty ? ' ' + fmtN(x.qty) : ''}` : (x.desc || x.note || '')), cell(Math.round(x.amount))]));
+      text(x.material ? `${x.material}${x.qty ? ' ' + fmtN(x.qty) : ''}` : (x.text || x.desc || x.note || '')), cell(Math.round(x.amount))]));
   }
   return null;
 }

@@ -70,6 +70,33 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   assert.ok(/حركتين/.test(r.j.speech) && /السبت 24\/10/.test(r.j.speech) && !/تاريخ الشراء/.test(r.j.speech), r.j.speech);
   r = await call('/api/service/drafts', { person: 'عز', records: r.j.records, transcript: 'قصة' }, KEY); assert.strictEqual(r.s, 201); assert.strictEqual(r.j.ids.length, 2);
   console.log('   story:', '2 drafts filed');
+  // 6d. the avatar's own model understands (Matrix): the office only gives context, reads, checks and notices — no model is called on these four
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+  assert.strictEqual((await call('/api/owner/reference', { suppliers: ['هاني عيسي'], customers: ['فلكس', 'النور'], materials: ['ABS', 'PP'] }, OWNER, 'PUT')).s, 200);
+  const snap2 = { deals: [{ kind: 'purchase', date: '2026-10-20', party: 'هاني عيسي', material: 'ABS', qty: 2000, unit: 'كيلوجرام', price: 50, net: 100000 }, { kind: 'sale', date: today, party: 'فلكس', material: 'ABS', qty: 1500, unit: 'كيلوجرام', price: 56, net: 84000 }],
+    money: [], expenses: [{ date: today, cat: 'نقل', desc: '', amount: 400 }, { date: today, cat: 'نقل', desc: '', amount: 600 }], inventory: [{ material: 'ABS', stock: 500, unit: 'كجم' }],
+    balances: { customers: [{ name: 'فلكس', balance: 84000, oldest: '2026-08-01', overdue: 30000, terms: 30 }], suppliers: [{ name: 'هاني عيسي', balance: 20000 }] } };
+  assert.strictEqual((await call('/api/owner/snapshot', snap2, OWNER, 'PUT')).s, 200);
+  assert.strictEqual((await call('/api/service/people', {})).s, 401);
+  r = await call('/api/service/people', {}, KEY); assert.deepStrictEqual(r.j.people.map(x => x.name), ['عز', 'أحمد']);
+  r = await call('/api/service/context', { person: 'عز' }, KEY); assert.strictEqual(r.s, 200, JSON.stringify(r.j));
+  assert.ok(r.j.business && r.j.queryGuide && r.j.recordKinds.length === 5 && r.j.calendar.length === 14 && r.j.lists.customers.includes('فلكس'));
+  const seen = r.j.observations.map(o => o.topic); assert.ok(seen.includes('overdue') && seen.includes('stock') && seen.includes('waiting'), JSON.stringify(r.j.observations));
+  console.log('   notices:', r.j.observations.map(o => o.text).join(' | '));
+  r = await call('/api/service/context', { person: 'أحمد' }, KEY); assert.ok(!r.j.observations.some(o => o.topic === 'stock'), 'no stock remark without the inventory scope');
+  // a sale under the last purchase price, more than the stock, to a customer who is late: all three are noticed, and the name is put in the office's spelling
+  r = await call('/api/service/check', { person: 'عز', records: [{ type: 'sale', fields: { party: 'فلكس ', material: 'abs', qty: 800, price: 45, paid: 0 } }] }, KEY); assert.strictEqual(r.s, 200, JSON.stringify(r.j));
+  assert.strictEqual(r.j.ready, true); assert.strictEqual(r.j.records[0].fields.party, 'فلكس'); assert.strictEqual(r.j.records[0].fields.material, 'ABS'); assert.strictEqual(r.j.records[0].fields.date, today);
+  const t2 = r.j.records[0].observations.map(o => o.topic); assert.ok(['price', 'margin', 'stock', 'balance'].every(x => t2.includes(x)), JSON.stringify(r.j.records[0].observations));
+  assert.ok(r.j.records[0].observations.some(o => o.topic === 'margin' && o.level === 'warn' && /خسارة 10%/.test(o.text)));
+  console.log('   about a sale:', r.j.records[0].observations.map(o => o.text).join(' | '));
+  r = await call('/api/service/check', { person: 'عز', records: [{ type: 'collection', fields: { party: 'فلكس' } }] }, KEY); assert.strictEqual(r.j.ready, false); assert.deepStrictEqual(r.j.records[0].missing, ['المبلغ']);
+  r = await call('/api/service/check', { person: 'عز', records: [{ type: 'expense', fields: { cat: 'نقل', amount: 2000 } }, { type: 'purchase', fields: { party: 'واحد جديد', material: 'ABS', qty: 100, price: 51 } }] }, KEY);
+  assert.ok(r.j.records[0].observations.some(o => o.topic === 'expense' && o.level === 'warn') && r.j.records[1].observations.some(o => o.topic === 'name'), JSON.stringify(r.j.records));
+  assert.strictEqual((await call('/api/service/check', { person: 'عز', records: [{ type: 'gift', fields: {} }] }, KEY)).j.ok, false);
+  r = await call('/api/service/read', { person: 'عز', query: { entity: 'balances', party: 'فلكس' } }, KEY); assert.ok(r.j.ok && /84,000/.test(r.j.answer), JSON.stringify(r.j));
+  r = await call('/api/service/read', { person: 'أحمد', query: { entity: 'inventory' } }, KEY); assert.ok(r.j.ok === false && r.j.denied, 'scopes hold on a direct read');
+  console.log('   context / check / read / people: ok');
   // 7. pages: the avatar's door, and the classic page one click away
   const home = await fetch(B + '/').then(x => x.text()), classic = await fetch(B + '/classic').then(x => x.text());
   assert.ok(home.includes('pickClassic'), 'the door has the choice'); assert.ok(classic.includes('pm_field_code') && !classic.includes('pickClassic'), 'the classic page is the original');

@@ -21,6 +21,7 @@ const fs      = require('fs');
 const Q       = require('./query-engine');
 const ML      = require('./matrix-link');
 const AS      = require('./avatar-speech');
+const INS     = require('./avatar-insights');
 
 const PORT              = +process.env.PORT || 8790;
 const OWNER_TOKEN       = process.env.OWNER_TOKEN || '';
@@ -675,6 +676,55 @@ app.post('/api/service/drafts', serviceAuth, wrap(async (req, res) => {
   const ids = [];
   for (const r of recs) ids.push((await store.insertDraft({ submittedBy: req.fieldName, source: 'text', transcript: String(b.transcript || '').slice(0, 4000), type: r.type, fields: r.fields, conversation: conv, audio: null, audioMime: null, audioSeconds: null })).id);
   res.status(201).json({ ok: true, ids, speech: `بعتّها للمراجعة (${ids.length}). أول ما المكتب يعتمدها هقولك. فيه حاجة تانية؟` });
+}));
+
+// ── the avatar understands with its own model (Matrix); this service only knows the office ──
+// context: who is talking, the calendar, the office's lists, what may be recorded and asked, and what is worth noticing right now.
+// read:    one structured query over the snapshot (the same engine and scopes as a spoken question), no model.
+// check:   transactions the avatar understood, made fit for the review inbox (names from the lists, date, unit), with what is missing and what they mean against the books.
+// people:  the field people and what each may ask about (for the owner's People screen in Matrix). Nothing here calls a model.
+const serviceKeyOnly = (req, res, next) => (lockedOut(req) || !ML.serviceKeyOk(req.get('x-service-key')) ? refuse(req, res, 'not allowed') : next());
+const draftBrief = d => ({ what: AS.describeRecord(d), status: d.status, note: (d.review && d.review.note) || '', day: Q.dayLabel(new Date(d.createdAt).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' })) });
+app.post('/api/service/people', serviceKeyOnly, wrap(async (req, res) => {
+  res.json({ ok: true, people: Object.keys(FIELD_CODES).map(name => ({ name, role: [...scopesOf(name)].map(x => SCOPE_LABEL[x]).filter(Boolean).join(' · ') })) });
+}));
+app.post('/api/service/context', serviceAuth, limit(120), wrap(async (req, res) => {
+  const name = req.fieldName, today = cairoToday(), allowed = scopesOf(name);
+  const [rows, snap, reference] = await Promise.all([store.listDrafts({ submittedBy: name, limit: 40 }), store.getSnapshot(), store.getReference()]);
+  const ref = reference || {};
+  res.json({ ok: true, person: { name, may_ask_about: [...allowed].map(x => SCOPE_LABEL[x]).filter(Boolean), may_record: DRAFT_TYPES.map(t => INS.RECORD_KINDS.find(k => k.type === t).label) },
+    today: { date: today, label: Q.dayLabel(today) }, calendar: Array.from({ length: 14 }, (_, i) => ({ date: cairoDaysAgo(i), label: Q.dayLabel(cairoDaysAgo(i)) })),
+    asOf: asOfText(snap), business: INS.background(), recordKinds: INS.RECORD_KINDS, queryGuide: INS.QUERY_GUIDE,
+    lists: { suppliers: ref.suppliers || [], customers: ref.customers || [], materials: ref.materials || [], expenseCats: ref.expenseCats || EXPENSE_CATS_DEFAULT },
+    mine: { waiting: rows.filter(d => d.status === 'pending').length, recent: rows.slice(0, 6).map(draftBrief) },
+    observations: INS.forPerson({ name, drafts: rows, snap: snap && snap.data, snapAt: snap && snap.updatedAt, allowed, today }) });
+}));
+app.post('/api/service/read', serviceAuth, limit(120), wrap(async (req, res) => {
+  const snapRec = await store.getSnapshot(), allowed = scopesOf(req.fieldName), asOf = asOfText(snapRec), q = (req.body && req.body.query && typeof req.body.query === 'object') ? req.body.query : {};
+  if (!snapRec) return res.json({ ok: false, error: 'المكتب لسه ما رفعش بيانات للميدان، فمفيش أرقام أجاوب منها.' });
+  const result = Q.runQuery(q, snapRec.data, allowed), answer = Q.fallbackAnswer(result, asOf), board = AS.boardFor({ query: { result } });
+  store.logQuery({ askedBy: req.fieldName, intent: 'query', question: String((req.body && req.body.question) || '(الأفاتار)').slice(0, 500), query: q, answer, asOf, denied: !!result.denied }).catch(() => {});
+  if (result.denied) return res.json({ ok: false, denied: true, error: 'الشخص ده مش مسموح له يسأل عن النوع ده من البيانات.' });
+  res.json({ ok: true, query: { structured: q, result, asOf }, answer, asOf, ...(board ? { board } : {}) });
+}));
+app.post('/api/service/check', serviceAuth, limit(120), wrap(async (req, res) => {
+  const b = req.body || {}, today = cairoToday(), allowed = scopesOf(req.fieldName);
+  const given = (Array.isArray(b.records) ? b.records : []).filter(r => r && typeof r === 'object').slice(0, 8);
+  const unknown = given.filter(r => !DRAFT_TYPES.includes(r.type)).map(r => String(r.type));
+  if (unknown.length || !given.length) return res.json({ ok: false, error: unknown.length ? `نوع الحركة مش معروف: ${unknown.join('، ')}. المتاح: ${DRAFT_TYPES.join(', ')}.` : 'مفيش حركة أراجعها.' });
+  const [rows, snap, reference] = await Promise.all([store.listDrafts({ submittedBy: req.fieldName, limit: 40 }), store.getSnapshot(), store.getReference()]);
+  const ref = reference || {};
+  const records = given.map(r => {
+    const d = cleanDraft({ type: r.type, fields: r.fields }), f = d.fields;
+    const partyList = r.type === 'purchase' || r.type === 'supplierPay' ? ref.suppliers : r.type === 'sale' || r.type === 'collection' ? ref.customers : null;
+    if (partyList && f.party) { const m = INS.matchName(partyList, f.party); if (m.exact) f.party = m.exact; }             // the office's own spelling
+    if (f.material) { const m = INS.matchName(ref.materials, f.material); if (m.exact) f.material = m.exact; }
+    const gaps = essentialGaps(r.type, f);
+    return { type: r.type, fields: f, missing: gaps, readback: AS.describeRecord({ type: r.type, fields: f }), observations: INS.forRecord({ type: r.type, fields: f }, { snap: snap && snap.data, allowed, drafts: rows, reference: ref, today }) };
+  });
+  const ready = records.every(r => !r.missing.length);
+  res.json({ ok: true, ready, records, note: ready ? 'Nothing is recorded yet: read it back in one sentence, mention what is worth mentioning from the observations, and send it only after the person says yes.'
+    : 'Not ready: ask for what is missing (one short question), then check again with the complete records.' });
 }));
 
 // ── owner endpoints ──
