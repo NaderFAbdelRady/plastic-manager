@@ -116,7 +116,7 @@ function runFinance(q, f) {
   const topic = ['cash', 'profit', 'balance_sheet', 'distribution', 'partners', 'pl', 'closings'].includes(q.topic) ? q.topic : 'balance_sheet';
   const c = f.cash || {}, p = f.profit || {}, partners = f.partners || [];
   const base = { entity: 'finance', topic };
-  if (topic === 'cash') return { ...base, count: 1, data: { cash: c.balance, ...(c.components || {}) } };
+  if (topic === 'cash') return { ...base, count: 1, data: { cash: c.balance, ...(c.components || {}) }, ...(f.custody ? { custody: f.custody } : {}) };
   if (topic === 'profit') return { ...base, count: 1, data: { ...p } };
   if (topic === 'balance_sheet') return { ...base, count: 1, data: { cash: c.balance, receivable: f.receivable, inventoryValue: f.inventoryValue, payable: f.payable, partnerLoans: f.partnerLoans, capital: f.capital, equity: f.equity } };
   if (topic === 'partners') return { ...base, count: partners.length, rows: partners };
@@ -161,7 +161,10 @@ function fallbackAnswer(res, asOf) {
 function financeAnswer(res, when) {
   if (res.noFinance) return 'المكتب لسه ما رفعش الماليات للميدان.' + when;
   const d = res.data || {};
-  if (res.topic === 'cash') return `الخزنة دلوقتي ${fmtN(d.cash)} جنيه.` + when;
+  if (res.topic === 'cash') {
+    const cu = res.custody, held = cu ? ' ' + (cu.holders || []).map(h => `مع ${h.name} ${fmtN(h.balance)}`).join('، ') + (Math.abs(cu.unassigned) >= 0.5 ? `، وغير موزع ${fmtN(cu.unassigned)}` : '') + '.' : '';
+    return `الخزنة دلوقتي ${fmtN(d.cash)} جنيه.` + held + when;
+  }
   if (res.topic === 'profit') return `صافي الربح ${fmtN(d.netProfit)}، اتوزع منه ${fmtN(d.distributed)}، والمتاح للتوزيع ${fmtN(d.availableProfit)} جنيه.` + when;
   if (res.topic === 'balance_sheet') return `الخزنة ${fmtN(d.cash)}، عند العملاء ${fmtN(d.receivable)}، المخزون ${fmtN(d.inventoryValue)}، علينا للموردين ${fmtN(d.payable)}، وحقوق الملكية ${fmtN(d.equity)} جنيه.` + when;
   if (res.topic === 'partners') return (res.rows || []).map(x => `${x.name} ${x.sharePct}% (سحوبات ${fmtN(x.draws)}${x.loan ? '، تمويل له ' + fmtN(x.loan) : ''})`).join('، ') + when;

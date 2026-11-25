@@ -80,11 +80,19 @@ The `.claude/launch.json` config starts exactly this.
 - **Safety layer.** `validateForm` / `esc` / `num` guard every input path; a global error
   net catches anything that escapes.
 
+## Cash custody (العُهد)
+
+The till can be held by several people. «الميزانية والسيولة» → «العُهد» creates the holders (one per partner, or any name such as a bank
+account), counts what each really holds (جرد العُهد) and moves money between them. Once a holder exists, every new money movement says whose
+cash it used (a payment can be split, and each deal expense can name its own payer). Custody never changes the till, profit or party
+balances: holders + «غير موزع» always equals the cash balance. Records without a holder (all older ones) stay under «غير موزع».
+The drafts service passes the holder along (`cashHolder`); push the names list again and redeploy the service to use it.
+
 ## Tests
 
 `python tests/e2e_app.py` and `python tests/e2e_insights.py` drive the app in headless Chrome (Playwright, the installed Chrome) on a
 synthetic ledger (`tests/synthetic_ledger.py`, invented names); `python tests/screenshots.py <dir>` also links the app to the drafts
-service in mock mode. `python tests/e2e_round2.py` holds the round-2 regression checks and the customer credit limit;
+service in mock mode. `python tests/e2e_custody.py` covers cash custody; `python tests/e2e_round2.py` holds the round-2 regression checks and the customer credit limit;
 `python tests/walkthrough.py` opens every screen, tab and form at desktop, phone and dark (script errors, sideways overflow, RTL,
 accessible names). `node drafts-service/test/service-check.js` covers the service. None of them reads the real `plastic_data_*.json`.
 

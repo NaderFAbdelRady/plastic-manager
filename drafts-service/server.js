@@ -223,7 +223,7 @@ const PARSE_SCHEMA = {
       properties: {
         date: { type: 'STRING' }, party: { type: 'STRING' }, material: { type: 'STRING' }, color: { type: 'STRING' },
         qty: { type: 'NUMBER' }, unit: { type: 'STRING' }, price: { type: 'NUMBER' }, paid: { type: 'NUMBER' },
-        amount: { type: 'NUMBER' }, cat: { type: 'STRING' }, desc: { type: 'STRING' }, note: { type: 'STRING' }, location: { type: 'STRING' },
+        amount: { type: 'NUMBER' }, cat: { type: 'STRING' }, desc: { type: 'STRING' }, note: { type: 'STRING' }, location: { type: 'STRING' }, cashHolder: { type: 'STRING' },
         txExpenses: { type: 'ARRAY', items: { type: 'OBJECT', properties: { desc: { type: 'STRING' }, amount: { type: 'NUMBER' } }, required: ['desc', 'amount'] } },
       },
     },
@@ -248,10 +248,12 @@ function systemPrompt(ref, fieldName) {
 - الموردون: ${list(ref && ref.suppliers)}
 - العملاء: ${list(ref && ref.customers)}
 - الخامات: ${list(ref && ref.materials)}
-- فئات المصروفات: ${list((ref && ref.expenseCats) || EXPENSE_CATS_DEFAULT)}
+- فئات المصروفات: ${list((ref && ref.expenseCats) || EXPENSE_CATS_DEFAULT)}${ref && ref.holders && ref.holders.length ? `
+- ماسكين الفلوس (cashHolder): ${ref.holders.join('، ')}` : ''}
 لو الاسم مش في القائمة اكتبه زي ما اتقال وحطه في missing واسأل "تقصد مين؟" مع أقرب اسمين من القائمة.
 
 قواعد الأرقام: حوّل الأرقام المنطوقة لأرقام (ألفين وسبعين = 2070، تلاتين ألف = 30000، سبعة وعشرين = 27). الوحدة الافتراضية كيلوجرام، والسعر للكيلو إلا لو قال للطن. qty هي الكمية بالوحدة اللي قالها. paid هو الكاش المدفوع في نفس الحركة؛ لو قال "آجل" أو "على الحساب" فهو 0؛ لو ما ذكرش الدفع خالص اسأل. txExpenses هي مصاريف الصفقة (نقل، عربية، عمال، إكرامية) لو ذكرها. location مكان التخزين لو ذكره.
+cashHolder: لو في فلوس اتدفعت أو اتقبضت واتقال من عُهدة مين / مين دفع أو استلم، اكتب الاسم من قائمة ماسكين الفلوس ("أنا" = المتحدث لو اسمه في القائمة)؛ لو ما اتقالش سيبه فاضي ومتخمنش. 
 للمصروف: cat من الفئات، desc البيان، amount المبلغ. للتحصيل والدفعة: party و amount و note.
 
 الحقول الأساسية لكل نوع: purchase/sale: party, material, qty, price, paid. expense: cat, amount. collection/supplierPay: party, amount.
@@ -324,7 +326,8 @@ function conversePrompt({ ref, fieldName, allowed, pending, lastQuery, asOf }) {
 - الموردون: ${list(ref && ref.suppliers)}
 - العملاء: ${list(ref && ref.customers)}
 - الخامات: ${list(ref && ref.materials)}
-- فئات المصروفات: ${list((ref && ref.expenseCats) || EXPENSE_CATS_DEFAULT)}
+- فئات المصروفات: ${list((ref && ref.expenseCats) || EXPENSE_CATS_DEFAULT)}${ref && ref.holders && ref.holders.length ? `
+- ماسكين الفلوس (cashHolder): ${ref.holders.join('، ')}` : ''}
 
 للماليات (لو مسموح): entity=finance مع topic: cash (الخزنة/السيولة)، profit (الأرباح وصافي الربح والمتاح للتوزيع)، balance_sheet (الميزانية: خزنة وذمم ومخزون وحقوق ملكية)، distribution (توزيع الأرباح: لو ذكر مبلغ حطه في amount، وإلا هيتحسب على المتاح للتوزيع)، partners (الشركاء ونسبهم وسحوباتهم وتمويلهم)، pl (الأرباح والخسائر بالشهور، مع from/to)، closings (التقفيلات). 
 للـ query: entity = deals للمشتريات والمبيعات، money للتحصيلات ودفعات الموردين، expenses للمصروفات، balances للأرصدة (balanceSide: customers = اللي علينا عندهم، suppliers = اللي لهم علينا)، inventory للمخزون، all لـ"إيه اللي حصل". kinds لو حدد نوع. party/material بالأسماء من القوائم. aggregate: list لقائمة، sum لإجمالي، count لعدد، group_party/group_day/group_material للتجميع. sort: newest افتراضي، largest لـ"أكبر". "حساب فلان" = entity balances و party فلان. "مين متأخر في السداد؟" أو "مين عليه فلوس قديمة؟" = entity balances و overdueOnly=true (و balanceSide=customers لو قصده العملاء، suppliers لو قصده إحنا متأخرين لمين).
@@ -337,7 +340,7 @@ ${pending ? `في مسودة حركة معلّقة قدامه دلوقتي: ${JS
 - «دفعت لهاني ٣٠ ألف» = supplierPay، «قبضت من فلكس ١٠ آلاف» = collection؛ ودي مش بتتحط في paid بتاع شراء إلا لو قال إنها دفعة نفس الصفقة.
 - لا تدمج حركتين في draft ولا تخترع اسم ولا رقم؛ لو في حركة ناقصة حاجة أساسية حط missing/question عليها بس وكمّل الباقي.
 - التقويم (آخر ١٤ يوم): ${Array.from({ length: 14 }, (_, i) => { const d = cairoDaysAgo(i); return `${Q.dayLabel(d).split(' ')[0]} = ${d}`; }).join('، ')}. أي يوم بالاسم («الخميس اللي فات») خده من التقويم ده.
-لـ record: قواعد الأرقام: حوّل الأرقام المنطوقة لأرقام (ألفين وسبعين = 2070، تلاتين ألف = 30000). الوحدة الافتراضية كيلوجرام والسعر للكيلو. paid هو الكاش المدفوع في نفس الحركة؛ "آجل" أو "على الحساب" = 0؛ لو ما ذكرش الدفع اسأل. txExpenses مصاريف الصفقة. الحقول الأساسية: purchase/sale: party, material, qty, price, paid. expense: cat, amount. collection/supplierPay: party, amount. لو في حقل أساسي ناقص حطه في draft.missing واكتب draft.question سؤال واحد بالعامية. لو مفيش ناقص: draft.question نص فاضي و draft.reply جملة بتلخص الحركة علشان يأكد. لا تخترع أرقام أو أسماء.
+لـ record: cashHolder: لو في فلوس اتدفعت أو اتقبضت واتقال من عُهدة مين / مين دفع أو استلم، اكتب الاسم من قائمة ماسكين الفلوس ("أنا" = المتحدث لو اسمه في القائمة)؛ لو ما اتقالش سيبه فاضي ومتخمنش. قواعد الأرقام: حوّل الأرقام المنطوقة لأرقام (ألفين وسبعين = 2070، تلاتين ألف = 30000). الوحدة الافتراضية كيلوجرام والسعر للكيلو. paid هو الكاش المدفوع في نفس الحركة؛ "آجل" أو "على الحساب" = 0؛ لو ما ذكرش الدفع اسأل. txExpenses مصاريف الصفقة. الحقول الأساسية: purchase/sale: party, material, qty, price, paid. expense: cat, amount. collection/supplierPay: party, amount. لو في حقل أساسي ناقص حطه في draft.missing واكتب draft.question سؤال واحد بالعامية. لو مفيش ناقص: draft.question نص فاضي و draft.reply جملة بتلخص الحركة علشان يأكد. لا تخترع أرقام أو أسماء.
 transcript = النص المنطوق كما قيل بدون تعديل.`;
 }
 
@@ -695,7 +698,7 @@ app.post('/api/service/context', serviceAuth, limit(120), wrap(async (req, res) 
   res.json({ ok: true, person: { name, may_ask_about: [...allowed].map(x => SCOPE_LABEL[x]).filter(Boolean), may_record: DRAFT_TYPES.map(t => INS.RECORD_KINDS.find(k => k.type === t).label) },
     today: { date: today, label: Q.dayLabel(today) }, calendar: Array.from({ length: 14 }, (_, i) => ({ date: cairoDaysAgo(i), label: Q.dayLabel(cairoDaysAgo(i)) })),
     asOf: asOfText(snap), business: INS.background(), recordKinds: INS.RECORD_KINDS, queryGuide: INS.QUERY_GUIDE,
-    lists: { suppliers: ref.suppliers || [], customers: ref.customers || [], materials: ref.materials || [], expenseCats: ref.expenseCats || EXPENSE_CATS_DEFAULT },
+    lists: { suppliers: ref.suppliers || [], customers: ref.customers || [], materials: ref.materials || [], expenseCats: ref.expenseCats || EXPENSE_CATS_DEFAULT, holders: ref.holders || [] },
     mine: { waiting: rows.filter(d => d.status === 'pending').length, recent: rows.slice(0, 6).map(draftBrief) },
     observations: INS.forPerson({ name, drafts: rows, snap: snap && snap.data, snapAt: snap && snap.updatedAt, allowed, today }) });
 }));
@@ -719,6 +722,7 @@ app.post('/api/service/check', serviceAuth, limit(120), wrap(async (req, res) =>
     const partyList = r.type === 'purchase' || r.type === 'supplierPay' ? ref.suppliers : r.type === 'sale' || r.type === 'collection' ? ref.customers : null;
     if (partyList && f.party) { const m = INS.matchName(partyList, f.party); if (m.exact) f.party = m.exact; }             // the office's own spelling
     if (f.material) { const m = INS.matchName(ref.materials, f.material); if (m.exact) f.material = m.exact; }
+    if (f.cashHolder) { const m = INS.matchName(ref.holders, f.cashHolder); if (m.exact) f.cashHolder = m.exact; }
     const gaps = essentialGaps(r.type, f);
     return { type: r.type, fields: f, missing: gaps, readback: AS.describeRecord({ type: r.type, fields: f }), observations: INS.forRecord({ type: r.type, fields: f }, { snap: snap && snap.data, allowed, drafts: rows, reference: ref, today }) };
   });
@@ -802,6 +806,7 @@ app.put('/api/owner/snapshot', ownerAuth, wrap(async (req, res) => {
       partners: arr(f.partners).map(x => ({ name: String(x.name || ''), sharePct: n(x.sharePct), draws: n(x.draws), loan: n(x.loan) })),
       pl: arr(f.pl).map(m => ({ month: String(m.month || ''), revenue: n(m.revenue), cogs: n(m.cogs), gross: n(m.gross), expenses: n(m.expenses), net: n(m.net) })),
       closings: arr(f.closings).map(c => ({ date: String(c.date || ''), net: n(c.net), cash: n(c.cash) })) };
+    if (f.custody && typeof f.custody === 'object') data.finance.custody = { holders: arr(f.custody.holders).map(h => ({ name: String(h.name || ''), balance: n(h.balance) })), unassigned: n(f.custody.unassigned) };
   }
   await store.setSnapshot(data);
   res.json({ ok: true, deals: data.deals.length, money: data.money.length, expenses: data.expenses.length, inventory: data.inventory.length, finance: !!data.finance });
@@ -819,7 +824,7 @@ app.get('/api/owner/queries', ownerAuth, wrap(async (req, res) => { res.json(awa
 app.put('/api/owner/reference', ownerAuth, wrap(async (req, res) => {
   const b = req.body || {};
   const names = a => Array.isArray(a) ? a.map(x => String(x).trim()).filter(Boolean).slice(0, 2000) : [];
-  await store.setReference({ suppliers: names(b.suppliers), customers: names(b.customers), materials: names(b.materials), expenseCats: names(b.expenseCats).length ? names(b.expenseCats) : EXPENSE_CATS_DEFAULT });
+  await store.setReference({ suppliers: names(b.suppliers), customers: names(b.customers), materials: names(b.materials), expenseCats: names(b.expenseCats).length ? names(b.expenseCats) : EXPENSE_CATS_DEFAULT, holders: names(b.holders) });
   res.json({ ok: true });
 }));
 

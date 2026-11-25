@@ -262,6 +262,7 @@ function sumLine(d) {
   if (f.party) p.push(f.party);
   if (d.type === 'purchase' || d.type === 'sale') { p.push(`${f.material || '؟'} ${f.qty ? fmtN(f.qty) + ' ' + (f.unit || '') : '؟'}`, `بسعر ${f.price || '؟'}`); if (f.paid) p.push('مدفوع ' + fmtN(f.paid)); }
   else { if (f.amount) p.push(fmtN(f.amount) + ' جنيه'); if (f.cat) p.push(f.cat); if (f.desc || f.note) p.push(f.desc || f.note); }
+  if (f.cashHolder) p.push('👛 ' + f.cashHolder);
   return p.join(' · ');
 }
 // A story with several transactions: one card listing them; "ابعت الكل" files each as its own draft.
@@ -357,7 +358,8 @@ function formHtml() {
    <div class="row"><div><label>السعر للوحدة</label><input id="f_price" type="number" inputmode="decimal" step="any"></div><div><label>المدفوع كاش</label><input id="f_paid" type="number" inputmode="decimal" step="any"></div></div>
    <div class="row"><div><label>مصاريف الصفقة</label><input id="f_tx" placeholder="نقل 1000، عمال 500"></div><div><label>مكان التخزين</label><input id="f_location"></div></div></div>
   <div id="expenseFields" class="hidden"><div class="row"><div><label>الفئة</label><select id="f_cat"></select></div><div><label>المبلغ</label><input id="f_amount_e" type="number" inputmode="decimal" step="any"></div></div><label>البيان</label><input id="f_desc"></div>
-  <div id="moneyFields" class="hidden"><label>المبلغ</label><input id="f_amount_m" type="number" inputmode="decimal" step="any"><label>ملاحظة</label><input id="f_note"></div></details>`;
+  <div id="moneyFields" class="hidden"><label>المبلغ</label><input id="f_amount_m" type="number" inputmode="decimal" step="any"><label>ملاحظة</label><input id="f_note"></div>
+  <div id="holderWrap"><label>الفلوس من / مع مين</label><input id="f_holder" list="holderList"><datalist id="holderList"></datalist></div></details>`;
 }
 function showDraft(d, open) {
   $('chat').querySelectorAll('.card.live').forEach(c => c.remove());
@@ -367,6 +369,7 @@ function showDraft(d, open) {
   if (open) c.querySelector('details').open = true;
   const ref = S.ref || {};
   $('matList').innerHTML = (ref.materials || []).map(m => `<option value="${esc(m)}">`).join('');
+  $('holderList').innerHTML = (ref.holders || []).map(m => `<option value="${esc(m)}">`).join('');
   $('f_cat').innerHTML = (ref.expenseCats && ref.expenseCats.length ? ref.expenseCats : EXP_DEFAULT).map(x => `<option>${esc(x)}</option>`).join('');
   fillForm(d); syncType();
   $('f_type').onchange = () => { syncType(); refreshSum(); };
@@ -390,6 +393,7 @@ function fillForm(d) {
   $('f_tx').value = Array.isArray(f.txExpenses) ? f.txExpenses.map(e => `${e.desc} ${e.amount}`).join('، ') : '';
   if (f.cat) $('f_cat').value = f.cat; $('f_amount_e').value = f.amount ?? ''; $('f_desc').value = f.desc || f.note || '';
   $('f_amount_m').value = f.amount ?? ''; $('f_note').value = f.note || f.desc || '';
+  $('f_holder').value = f.cashHolder || ''; show('holderWrap', !!(S.ref?.holders?.length || f.cashHolder));
 }
 const n = v => { const x = parseFloat(String(v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))); return Number.isFinite(x) ? x : 0; };
 function readForm() {
@@ -399,6 +403,7 @@ function readForm() {
     txExpenses: $('f_tx').value.split(/[،,]/).map(s => s.trim()).filter(Boolean).map(s => { const m = s.match(/^(.*?)\s*([\d٠-٩.,]+)\s*$/); return m ? { desc: m[1].trim() || 'مصاريف', amount: n(m[2]) } : null; }).filter(e => e && e.amount > 0) });
   if (t === 'expense') Object.assign(f, { cat: $('f_cat').value, amount: n($('f_amount_e').value), desc: $('f_desc').value.trim() });
   if (t === 'collection' || t === 'supplierPay') Object.assign(f, { amount: n($('f_amount_m').value), note: $('f_note').value.trim() });
+  const holder = $('f_holder').value.trim(); if (holder) f.cashHolder = holder;
   return { type: t, fields: f };
 }
 function refreshSum() {
@@ -408,6 +413,7 @@ function refreshSum() {
   if (f.party) parts.push(esc(f.party));
   if (type === 'purchase' || type === 'sale') { parts.push(`${esc(f.material || '؟')} ${f.qty ? fmtN(f.qty) + ' ' + esc(f.unit) : '؟'}`); parts.push(`بسعر ${f.price || '؟'}`); const tot = (f.qty || 0) * (f.price || 0); if (tot) parts.push(`الإجمالي ${fmtN(tot)}`); parts.push(f.paid ? `مدفوع ${fmtN(f.paid)}` : 'آجل'); if (f.txExpenses && f.txExpenses.length) parts.push('مصاريف ' + f.txExpenses.map(e => esc(e.desc) + ' ' + fmtN(e.amount)).join('، ')); if (f.location) parts.push('📍 ' + esc(f.location)); }
   else { parts.push(`المبلغ ${f.amount ? fmtN(f.amount) : '؟'}`); if (f.cat) parts.push(esc(f.cat)); if (f.desc || f.note) parts.push(esc(f.desc || f.note)); }
+  if (f.cashHolder) parts.push('👛 ' + esc(f.cashHolder));
   $('dSum').innerHTML = parts.join(' · ');
 }
 function validate({ type, fields: f }) {
