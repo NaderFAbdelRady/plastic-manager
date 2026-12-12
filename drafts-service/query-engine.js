@@ -67,6 +67,23 @@ function runQuery(q, snap, allowed) {
     const today = isoDate(q.today) || cairoToday();          // a model that is not schema-bound (Grok/Claude) may send anything here
     sides.forEach(sd => ((snap.balances && snap.balances[sd]) || []).forEach(b => rows.push({ party: b.name, side: sd, balance: b.balance, linked: b.linked || '',
       ...(isoDate(b.oldest) ? { oldest: b.oldest, oldestDay: dayLabel(b.oldest), days: daysBetween(b.oldest, today), overdue: hasNum(b.overdue) ? +b.overdue : 0, terms: hasNum(b.terms) ? +b.terms : null } : {}) })));
+    // a linked pair (same person is a supplier AND a customer) is answered as ONE unified account, whichever side was asked:
+    // balance = what he owes us as a customer − what we owe him as a supplier (+ = he owes us), with both parts kept
+    const allSides = ['customers', 'suppliers'].map(sd => ((snap.balances && snap.balances[sd]) || []).map(b => ({ ...b, sd })));
+    const custOf = n => allSides[0].find(c => c.name === n);
+    const unified = allSides[1].filter(s => s.linked && custOf(s.linked)).map(s => {
+      const c = custOf(s.linked), rec = +c.balance || 0, pay = +s.balance || 0;
+      const net = Math.round((rec - pay) * 100) / 100, own = net > 0 ? c : s;   // the side the net falls on carries the age
+      // overdue of the unified account: the late part of that side, but never more than the net (the other side offsets the rest)
+      const age = isoDate(own.oldest) && hasNum(own.overdue) && +own.overdue > 0.5 ? { oldest: own.oldest, oldestDay: dayLabel(own.oldest), days: daysBetween(own.oldest, today),
+        overdue: Math.round(Math.min(+own.overdue, Math.abs(net)) * 100) / 100, terms: hasNum(own.terms) ? +own.terms : null } : { overdue: 0 };
+      return { party: c.name, side: 'unified', balance: net, asCustomer: rec, asSupplier: pay, supplierName: s.name, linked: s.name, ...age };
+    });
+    if (unified.length) {
+      const inPair = r => unified.some(u => (r.side === 'customers' && r.party === u.party) || (r.side === 'suppliers' && r.party === u.supplierName));
+      const fits = u => sides.length === 2 || q.party || (sides[0] === 'customers' ? u.balance > 0 : u.balance < 0);
+      rows = rows.filter(r => !inPair(r)).concat(unified.filter(fits));
+    }
     if (q.overdueOnly) {                                       // «مين متأخر في السداد؟»: only balances with a part past its credit days, largest first
       rows = rows.filter(r => r.overdue > 0.5 && (!q.party || nameMatch(r.party, q.party) || nameMatch(r.linked, q.party))).sort((a, b) => b.overdue - a.overdue);
       const lim = Math.min(Math.max(+q.limit || 10, 1), 40);
@@ -116,7 +133,7 @@ function runFinance(q, f) {
   const topic = ['cash', 'profit', 'balance_sheet', 'distribution', 'partners', 'pl', 'closings'].includes(q.topic) ? q.topic : 'balance_sheet';
   const c = f.cash || {}, p = f.profit || {}, partners = f.partners || [];
   const base = { entity: 'finance', topic };
-  if (topic === 'cash') return { ...base, count: 1, data: { cash: c.balance, ...(c.components || {}) } };
+  if (topic === 'cash') return { ...base, count: 1, data: { cash: c.balance, ...(c.components || {}) }, ...(f.custody ? { custody: f.custody } : {}) };
   if (topic === 'profit') return { ...base, count: 1, data: { ...p } };
   if (topic === 'balance_sheet') return { ...base, count: 1, data: { cash: c.balance, receivable: f.receivable, inventoryValue: f.inventoryValue, payable: f.payable, partnerLoans: f.partnerLoans, capital: f.capital, equity: f.equity } };
   if (topic === 'partners') return { ...base, count: partners.length, rows: partners };
@@ -148,7 +165,7 @@ function fallbackAnswer(res, asOf) {
   if (res.entity === 'balances' && res.overdueOnly) {
     if (!res.hasAges) return 'المكتب لسه ما رفعش أعمار الديون — اطلب منهم يحدّثوا اللقطة من البرنامج.' + when;
     if (!res.rows.length) return 'مفيش حد متأخر عن ميعاد السداد.' + when;
-    return `${res.count === 1 ? 'واحد متأخر' : res.count + ' متأخرين'} بإجمالي ${fmtN(res.totalOverdue)} جنيه: ` + res.rows.slice(0, 5).map(r => `${r.party} ${r.side === 'customers' ? 'عليه' : 'ليه'} ${fmtN(r.overdue)} متأخر (أقدم فاتورة ${r.oldestDay}، من ${r.days} يوم)`).join('، ') + when;
+    return `${res.count === 1 ? 'واحد متأخر' : res.count + ' متأخرين'} بإجمالي ${fmtN(res.totalOverdue)} جنيه: ` + res.rows.slice(0, 5).map(r => `${r.party} ${(r.side === 'unified' ? r.balance > 0 : r.side === 'customers') ? 'عليه' : 'ليه'} ${fmtN(r.overdue)} متأخر${r.side === 'unified' ? ' (صافي الحساب الموحد)' : ''} (أقدم فاتورة ${r.oldestDay}، من ${r.days} يوم)`).join('، ') + when;
   }
   if (res.entity === 'balances') return res.rows.length ? res.rows.slice(0, 6).map(r => `${r.party}: ${balPhrase(r)}`).join('، ') + when : 'مفيش رصيد مطابق' + when;
   if (!res.count) return 'مفيش حركات مطابقة للسؤال ده' + when;
@@ -161,7 +178,10 @@ function fallbackAnswer(res, asOf) {
 function financeAnswer(res, when) {
   if (res.noFinance) return 'المكتب لسه ما رفعش الماليات للميدان.' + when;
   const d = res.data || {};
-  if (res.topic === 'cash') return `الخزنة دلوقتي ${fmtN(d.cash)} جنيه.` + when;
+  if (res.topic === 'cash') {
+    const cu = res.custody, held = cu ? ' ' + (cu.holders || []).map(h => `مع ${h.name} ${fmtN(h.balance)}`).join('، ') + (Math.abs(cu.unassigned) >= 0.5 ? `، وغير موزع ${fmtN(cu.unassigned)}` : '') + '.' : '';
+    return `الخزنة دلوقتي ${fmtN(d.cash)} جنيه.` + held + when;
+  }
   if (res.topic === 'profit') return `صافي الربح ${fmtN(d.netProfit)}، اتوزع منه ${fmtN(d.distributed)}، والمتاح للتوزيع ${fmtN(d.availableProfit)} جنيه.` + when;
   if (res.topic === 'balance_sheet') return `الخزنة ${fmtN(d.cash)}، عند العملاء ${fmtN(d.receivable)}، المخزون ${fmtN(d.inventoryValue)}، علينا للموردين ${fmtN(d.payable)}، وحقوق الملكية ${fmtN(d.equity)} جنيه.` + when;
   if (res.topic === 'partners') return (res.rows || []).map(x => `${x.name} ${x.sharePct}% (سحوبات ${fmtN(x.draws)}${x.loan ? '، تمويل له ' + fmtN(x.loan) : ''})`).join('، ') + when;
@@ -173,6 +193,12 @@ function financeAnswer(res, when) {
 function balPhrase(r) {
   const v = Math.round(r.balance);
   if (!v) return 'خالص';
+  if (r.side === 'unified') {                               // one person, both roles: the net first, then the two parts
+    const c = Math.round(r.asCustomer), p = Math.round(r.asSupplier);
+    const parts = [c ? (c > 0 ? `كعميل عليه ${fmtN(c)}` : `كعميل ليه ${fmtN(-c)}`) : 'كعميل خالص',
+                   p ? (p > 0 ? `كمورد ليه علينا ${fmtN(p)}` : `كمورد دافعين له زيادة ${fmtN(-p)}`) : 'كمورد خالص'].join('، و');
+    return (v ? (v > 0 ? `الحساب الموحد: صافي عليه ${fmtN(v)}` : `الحساب الموحد: صافي ليه علينا ${fmtN(-v)}`) : 'الحساب الموحد خالص') + ` (${parts})`;
+  }
   if (r.side === 'customers') return v > 0 ? `عليه ${fmtN(v)}` : `ليه علينا ${fmtN(-v)}`;
   return v > 0 ? `ليه علينا ${fmtN(v)}` : `لينا عنده ${fmtN(-v)} (دافعين له زيادة)`;
 }

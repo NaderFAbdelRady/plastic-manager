@@ -162,15 +162,15 @@ const background = () => [
 
 const QUERY_GUIDE = 'query = {entity, ...}. entity: deals (purchases and sales) | money (collections and supplier payments) | expenses | balances (who owes whom) | inventory (stock per material) | finance (only if allowed) | all ("what happened"). ' +
   'Filters: kinds [purchase|sale|collection|supplierPay|expense], party, material (names from the lists), from / to (yyyy-MM-dd), minAmount, maxAmount. aggregate: list (default) | sum | count | group_party | group_day | group_material. sort: newest (default) | oldest | largest. limit 1-30. ' +
-  'balances: balanceSide customers (they owe us) | suppliers (we owe them) | both; party for one account ("حساب فلان"); overdueOnly true for who is late. finance: topic cash | profit | balance_sheet | distribution (amount) | partners | pl (from/to) | closings. ' +
+  'balances: balanceSide customers (they owe us) | suppliers (we owe them) | both; party for one account ("حساب فلان"); A person who is both customer and supplier comes back as one row side=unified: balance is the net of the unified account (+ = he owes us), asCustomer/asSupplier are the two parts; give the net first. overdueOnly true for who is late. finance: topic cash | profit | balance_sheet | distribution (amount) | partners | pl (from/to) | closings. ' +
   'One query per question; for two different things call read twice.';
 
 const RECORD_KINDS = [
-  { type: 'purchase', label: 'شراء', required: ['party', 'material', 'qty', 'price'], fields: 'party (supplier), material, qty, unit (كيلوجرام default | طن), price (per kg), paid (cash paid now; آجل = 0), color, date, txExpenses [{desc, amount}], location, note' },
-  { type: 'sale', label: 'بيع', required: ['party', 'material', 'qty', 'price'], fields: 'party (customer), material, qty, unit, price (per kg), paid (cash received now; آجل = 0), color, date, txExpenses [{desc, amount}], note' },
-  { type: 'expense', label: 'مصروف', required: ['amount'], fields: 'cat (one of the expense categories), desc, amount, date' },
-  { type: 'collection', label: 'تحصيل', required: ['party', 'amount'], fields: 'party (customer), amount, date, note' },
-  { type: 'supplierPay', label: 'دفعة لمورد', required: ['party', 'amount'], fields: 'party (supplier), amount, date, note' },
+  { type: 'purchase', label: 'شراء', required: ['party', 'material', 'qty', 'price'], fields: 'party (supplier), material, qty, unit (كيلوجرام default | طن), price (per kg), paid (cash paid now; آجل = 0), color, date, txExpenses [{desc, amount}], location, note, cashHolder (whose cash paid, from the holders list)' },
+  { type: 'sale', label: 'بيع', required: ['party', 'material', 'qty', 'price'], fields: 'party (customer), material, qty, unit, price (per kg), paid (cash received now; آجل = 0), color, date, txExpenses [{desc, amount}], note, cashHolder (who received the cash)' },
+  { type: 'expense', label: 'مصروف', required: ['amount'], fields: 'cat (one of the expense categories), desc, amount, date, cashHolder (whose cash paid)' },
+  { type: 'collection', label: 'تحصيل', required: ['party', 'amount'], fields: 'party (customer), amount, date, note, cashHolder (who received it)' },
+  { type: 'supplierPay', label: 'دفعة لمورد', required: ['party', 'amount'], fields: 'party (supplier), amount, date, note, cashHolder (whose cash paid)' },
 ];
 
 module.exports = { forRecord, forPerson, background, matchName, QUERY_GUIDE, RECORD_KINDS };
