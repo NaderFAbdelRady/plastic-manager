@@ -162,7 +162,7 @@ const background = () => [
 
 const QUERY_GUIDE = 'query = {entity, ...}. entity: deals (purchases and sales) | money (collections and supplier payments) | expenses | balances (who owes whom) | inventory (stock per material) | finance (only if allowed) | all ("what happened"). ' +
   'Filters: kinds [purchase|sale|collection|supplierPay|expense], party, material (names from the lists), from / to (yyyy-MM-dd), minAmount, maxAmount. aggregate: list (default) | sum | count | group_party | group_day | group_material. sort: newest (default) | oldest | largest. limit 1-30. ' +
-  'balances: balanceSide customers (they owe us) | suppliers (we owe them) | both; party for one account ("حساب فلان"); overdueOnly true for who is late. finance: topic cash | profit | balance_sheet | distribution (amount) | partners | pl (from/to) | closings. ' +
+  'balances: balanceSide customers (they owe us) | suppliers (we owe them) | both; party for one account ("حساب فلان"); A person who is both customer and supplier comes back as one row side=unified: balance is the net of the unified account (+ = he owes us), asCustomer/asSupplier are the two parts; give the net first. overdueOnly true for who is late. finance: topic cash | profit | balance_sheet | distribution (amount) | partners | pl (from/to) | closings. ' +
   'One query per question; for two different things call read twice.';
 
 const RECORD_KINDS = [
